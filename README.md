@@ -14,6 +14,21 @@ Here's an example of what you can do when it's connected to Claude.
 
 > *Caution:* as with many MCP servers, the WhatsApp MCP is subject to [the lethal trifecta](https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/). This means that project injection could lead to private data exfiltration.
 
+## About this fork
+
+This is a maintained fork of [lharries/whatsapp-mcp](https://github.com/lharries/whatsapp-mcp), which has had no commits since July 2025. Its pinned whatsmeow version is now refused by WhatsApp with "Client outdated (405)". The fork is the bridge behind an always-on personal WhatsApp agent running on a spare MacBook, and every change here came out of running it daily. The full list is in [CHANGELOG.md](./CHANGELOG.md). The main ones:
+
+- **Works with current WhatsApp.** whatsmeow is updated (fixes the 405), documents arrive with their real file name instead of "Untitled", and media downloads keep WhatsApp's signed URL.
+- **Locked-down API.** The bridge used to accept unauthenticated requests on every network interface, so anyone on the same Wi-Fi could send messages from your account. It now listens on 127.0.0.1 only, requires a bearer token it generates on first run, and refuses requests from web browsers. The bundled MCP server picks the token up automatically.
+- **Stores more of each message.** Event cards, polls, edits and media captions used to be dropped silently. Replies now record which message they quote.
+- **New endpoints** for reactions, on-demand history backfill and group management.
+- **Headless pairing.** The QR code is also written to `store/qr.png`, so a machine with no screen can be paired by sending yourself the picture.
+- **Prebuilt binaries** for macOS, Linux and Windows on the [Releases](../../releases) page.
+
+> **Account risk:** WhatsApp's terms don't allow unofficial clients, and this bridge is one. Meta can ban a number for using it, and nothing in this code prevents that. Decide which number you link with that in mind.
+
+> **Breaking change for other clients:** anything that calls the bridge's REST API directly must now send `Authorization: Bearer <token>`, where the token is the contents of `store/api-token`.
+
 ## Installation
 
 ### Prerequisites
@@ -29,7 +44,7 @@ Here's an example of what you can do when it's connected to Claude.
 1. **Clone this repository**
 
    ```bash
-   git clone https://github.com/lharries/whatsapp-mcp.git
+   git clone https://github.com/taher-lokhand21/whatsapp-mcp.git
    cd whatsapp-mcp
    ```
 
@@ -39,10 +54,14 @@ Here's an example of what you can do when it's connected to Claude.
 
    ```bash
    cd whatsapp-bridge
-   go run main.go
+   go run .
    ```
 
-   The first time you run it, you will be prompted to scan a QR code. Scan the QR code with your WhatsApp mobile app to authenticate.
+   (`go run main.go` no longer works, because the bridge is now split across several files.)
+
+   To skip installing Go, download the binary for your machine from [Releases](../../releases), put it in the `whatsapp-bridge` folder and run `./whatsapp-bridge`. On a Mac, a binary downloaded through a browser is quarantined by Gatekeeper; clear that with `xattr -d com.apple.quarantine whatsapp-bridge`, or download it with `curl` instead.
+
+   The first time you run it, you will be prompted to scan a QR code. Scan the QR code with your WhatsApp mobile app (Settings > Linked Devices > Link a device) to authenticate. The same code is saved to `store/qr.png` while pairing is pending. It expires after about a minute; restart the bridge for a fresh one.
 
    After approximately 20 days, you will might need to re-authenticate.
 
@@ -99,8 +118,10 @@ If you're running this project on Windows, be aware that `go-sqlite3` requires *
    ```bash
    cd whatsapp-bridge
    go env -w CGO_ENABLED=1
-   go run main.go
+   go run .
    ```
+
+   Or skip both steps and download `whatsapp-bridge-windows-amd64.zip` from [Releases](../../releases).
 
 Without this setup, you'll likely run into errors like:
 
@@ -116,7 +137,9 @@ This application consists of two main components:
 
 ### Data Storage
 
-- All message history is stored in a SQLite database within the `whatsapp-bridge/store/` directory
+- All message history is stored in a SQLite database in the `store/` folder inside the directory the bridge runs from (`whatsapp-bridge/store/` if you follow the steps above)
+- `store/` also holds the WhatsApp session (`whatsapp.db`) and the API token (`api-token`). The folder is created with mode 0700 and the files with 0600
+- If you run the bridge from another folder (for example as a launchd or systemd service), set `WHATSAPP_STORE_DIR` for the MCP server to that folder's `store` path. `WHATSAPP_DB_PATH` overrides just the database file and `WHATSAPP_API_URL` the bridge address (default `http://127.0.0.1:8080/api`)
 - The database maintains tables for chats and messages
 - Messages are indexed for efficient searching and retrieval
 
@@ -172,6 +195,20 @@ By default, just the metadata of the media is stored in the local database. The 
 - If you encounter permission issues when running uv, you may need to add it to your PATH or use the full path to the executable.
 - Make sure both the Go application and the Python server are running for the integration to work properly.
 
+### WhatsApp Stops Syncing
+
+The MCP server keeps answering from the local database even when the bridge is disconnected, so a dead bridge looks like a quiet WhatsApp. If the newest message across all chats is hours old, check the bridge log.
+
+- **`Client outdated (405)`**: WhatsApp no longer accepts the bundled whatsmeow version. Update it and rebuild. Your session is kept, so no new QR scan is needed:
+
+  ```bash
+  cd whatsapp-bridge
+  go get go.mau.fi/whatsmeow@latest && go mod tidy && go build -o whatsapp-bridge .
+  ```
+
+  Or download a newer release binary.
+- **`Device logged out` / `401`**: WhatsApp removed the linked device. Restart the bridge and scan the new QR code (or `store/qr.png`) within a minute.
+
 ### Authentication Issues
 
 - **QR Code Not Displaying**: If the QR code doesn't appear, try restarting the authentication script. If issues persist, check if your terminal supports displaying QR codes.
@@ -181,3 +218,9 @@ By default, just the metadata of the media is stored in the local database. The 
 - **WhatsApp Out of Sync**: If your WhatsApp messages get out of sync with the bridge, delete both database files (`whatsapp-bridge/store/messages.db` and `whatsapp-bridge/store/whatsapp.db`) and restart the bridge to re-authenticate.
 
 For additional Claude Desktop integration troubleshooting, see the [MCP documentation](https://modelcontextprotocol.io/quickstart/server#claude-for-desktop-integration-issues). The documentation includes helpful tips for checking logs and resolving common issues.
+
+## License
+
+The source code in this repository is released under the MIT License (see [LICENSE](./LICENSE)). That covers the original code by Luke Harries and this fork's changes.
+
+A compiled `whatsapp-bridge` binary also contains third-party Go modules, including [whatsmeow](https://github.com/tulir/whatsmeow) (MPL-2.0) and [go.mau.fi/libsignal](https://github.com/tulir/libsignal-protocol-go) (GPL-3.0). Because of libsignal, the binaries on the Releases page are distributed under the GNU GPL v3.0 ([LICENSES/GPL-3.0.txt](./LICENSES/GPL-3.0.txt)). Each release includes a `*-source-with-deps.tar.gz` archive with the exact source of every dependency, and [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) reproduces each dependency's license. Regenerate the notices after changing `go.mod` with `scripts/third-party-notices.sh`.

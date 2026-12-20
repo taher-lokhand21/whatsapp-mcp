@@ -1,3 +1,16 @@
 *.db
 claude_desktop_config.json
 whatsapp.log
+
+# bridge runtime data: session, messages, token, media, QR code
+store/
+# local builds
+whatsapp-bridge/bin/
+whatsapp-bridge/whatsapp-bridge
+whatsapp-bridge/whatsapp-bridge.exe
+whatsapp-bridge/vendor/
+dist/
+*.pre-*
+__pycache__/
+.venv/
+.DS_Store
