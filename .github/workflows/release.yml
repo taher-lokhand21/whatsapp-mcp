@@ -1,0 +1,113 @@
+name: release
+
+# Publishing a GitHub release builds the bridge on each platform's own runner
+# (go-sqlite3 needs cgo, so no cross-compiling except macOS Intel, which clang
+# handles natively) and attaches the archives, a vendored source archive for
+# GPL-3.0 compliance, and SHA256SUMS.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to build and upload to
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, goos: darwin, goarch: arm64 }
+          - { os: macos-latest, goos: darwin, goarch: amd64, cc: "clang -arch x86_64" }
+          - { os: ubuntu-latest, goos: linux, goarch: amd64 }
+          - { os: ubuntu-24.04-arm, goos: linux, goarch: arm64 }
+          - { os: windows-latest, goos: windows, goarch: amd64, ext: .exe }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: whatsapp-bridge/go.mod
+          cache-dependency-path: whatsapp-bridge/go.sum
+      - name: C compiler for cgo (Windows)
+        if: runner.os == 'Windows'
+        run: gcc --version || choco install mingw -y --no-progress
+      - name: Build
+        working-directory: whatsapp-bridge
+        env:
+          CGO_ENABLED: "1"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CC: ${{ matrix.cc || '' }}
+        run: |
+          [ -n "$CC" ] || unset CC
+          go build -trimpath -ldflags "-s -w" -o "whatsapp-bridge${{ matrix.ext }}" .
+      - name: Package
+        run: |
+          name="whatsapp-bridge-${{ matrix.goos }}-${{ matrix.goarch }}"
+          mkdir -p "dist/$name"
+          cp "whatsapp-bridge/whatsapp-bridge${{ matrix.ext }}" "dist/$name/"
+          cp -R LICENSE LICENSES THIRD_PARTY_NOTICES.md README.md CHANGELOG.md "dist/$name/"
+          cd dist
+          if [ "${{ matrix.goos }}" = windows ]; then
+            7z a -tzip "$name.zip" "$name" >/dev/null
+          else
+            tar czf "$name.tar.gz" "$name"
+          fi
+          rm -rf "$name"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bridge-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*
+
+  source:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: whatsapp-bridge/go.mod
+          cache-dependency-path: whatsapp-bridge/go.sum
+      - name: Vendored source archive
+        run: |
+          (cd whatsapp-bridge && go mod vendor)
+          name="whatsapp-mcp-$TAG-source-with-deps"
+          mkdir -p dist
+          git ls-files -z | xargs -0 tar cf "dist/$name.tar" --transform "s,^,$name/,"
+          tar rf "dist/$name.tar" --transform "s,^,$name/," whatsapp-bridge/vendor
+          gzip "dist/$name.tar"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source
+          path: dist/*
+
+  upload:
+    needs: [build, source]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums and upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS
+          gh release upload "$TAG" * --clobber --repo "${{ github.repository }}"
