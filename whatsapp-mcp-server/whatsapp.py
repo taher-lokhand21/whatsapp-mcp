@@ -1,3 +1,4 @@
+import os
 import sqlite3
 from datetime import datetime
 from dataclasses import dataclass
@@ -7,8 +8,38 @@ import requests
 import json
 import audio
 
-MESSAGES_DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'whatsapp-bridge', 'store', 'messages.db')
-WHATSAPP_API_BASE_URL = "http://localhost:8080/api"
+def _store_dir() -> str:
+    """Folder holding the bridge's messages.db and api-token.
+
+    The bridge writes to ./store inside whatever folder it runs from. Set
+    WHATSAPP_STORE_DIR when it runs somewhere else (a launchd, systemd or
+    Task Scheduler service). Without it, this checks the macOS service folder
+    used by the agent kit, then falls back to the repo's whatsapp-bridge/store.
+    """
+    env = os.environ.get("WHATSAPP_STORE_DIR")
+    if env:
+        return os.path.expanduser(env)
+    service_dir = os.path.expanduser("~/Library/Application Support/WhatsAppMCPBridge/store")
+    if os.path.exists(os.path.join(service_dir, "messages.db")):
+        return service_dir
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "whatsapp-bridge", "store")
+
+
+STORE_DIR = _store_dir()
+# WHATSAPP_DB_PATH still overrides the database file on its own.
+MESSAGES_DB_PATH = os.environ.get("WHATSAPP_DB_PATH") or os.path.join(STORE_DIR, "messages.db")
+# The bridge listens on 127.0.0.1 only, so don't rely on "localhost" resolving to IPv4.
+WHATSAPP_API_BASE_URL = os.environ.get("WHATSAPP_API_URL", "http://127.0.0.1:8080/api").rstrip("/")
+_BRIDGE_TOKEN_FILE = os.path.join(STORE_DIR, "api-token")
+
+
+def _bridge_headers() -> dict:
+    """The bridge requires a bearer token (store/api-token, written by the bridge)."""
+    try:
+        with open(_BRIDGE_TOKEN_FILE) as f:
+            return {"Authorization": "Bearer " + f.read().strip()}
+    except OSError:
+        return {}
 
 @dataclass
 class Message:
@@ -634,7 +665,7 @@ def send_message(recipient: str, message: str) -> Tuple[bool, str]:
             "message": message,
         }
         
-        response = requests.post(url, json=payload)
+        response = requests.post(url, json=payload, headers=_bridge_headers())
         
         # Check if the request was successful
         if response.status_code == 200:
@@ -668,7 +699,7 @@ def send_file(recipient: str, media_path: str) -> Tuple[bool, str]:
             "media_path": media_path
         }
         
-        response = requests.post(url, json=payload)
+        response = requests.post(url, json=payload, headers=_bridge_headers())
         
         # Check if the request was successful
         if response.status_code == 200:
@@ -708,7 +739,7 @@ def send_audio_message(recipient: str, media_path: str) -> Tuple[bool, str]:
             "media_path": media_path
         }
         
-        response = requests.post(url, json=payload)
+        response = requests.post(url, json=payload, headers=_bridge_headers())
         
         # Check if the request was successful
         if response.status_code == 200:
@@ -741,7 +772,7 @@ def download_media(message_id: str, chat_jid: str) -> Optional[str]:
             "chat_jid": chat_jid
         }
         
-        response = requests.post(url, json=payload)
+        response = requests.post(url, json=payload, headers=_bridge_headers())
         
         if response.status_code == 200:
             result = response.json()
