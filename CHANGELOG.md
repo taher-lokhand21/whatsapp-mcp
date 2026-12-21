@@ -1,6 +1,6 @@
 # Changelog
 
-Changes in this fork relative to [lharries/whatsapp-mcp](https://github.com/lharries/whatsapp-mcp) at commit `7d6a06d` (July 2025).
+Changes relative to the upstream project at commit `7d6a06d` (July 2025).
 
 ## v0.1.0 (2026-12-20)
 
@@ -12,7 +12,7 @@ Changes in this fork relative to [lharries/whatsapp-mcp](https://github.com/lhar
 - Message contents are no longer printed to stdout or the log; the default log level is WARN.
 
 ### Compatibility
-- whatsmeow updated to `v0.0.0-20261102152715-54038813c47f`, which fixes `Client outdated (405)` connection failures. Code updated for the new context-taking APIs.
+- WhatsApp library updated to `v0.0.0-20261102152715-54038813c47f`, which fixes `Client outdated (405)` connection failures. Code updated for the new context-taking APIs.
 - Go 1.26.
 
 ### Messages

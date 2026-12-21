@@ -1,24 +1,24 @@
 # WhatsApp MCP Server
 
+> Forked from [lharries/whatsapp-mcp](https://github.com/lharries/whatsapp-mcp) by Luke Harries, and built on [whatsmeow](https://github.com/tulir/whatsmeow).
+
 This is a Model Context Protocol (MCP) server for WhatsApp.
 
 With this you can search and read your personal Whatsapp messages (including images, videos, documents, and audio messages), search your contacts and send messages to either individuals or groups. You can also send media files including images, videos, documents, and audio messages.
 
-It connects to your **personal WhatsApp account** directly via the Whatsapp web multidevice API (using the [whatsmeow](https://github.com/tulir/whatsmeow) library). All your messages are stored locally in a SQLite database and only sent to an LLM (such as Claude) when the agent accesses them through tools (which you control).
+It connects to your **personal WhatsApp account** directly via the WhatsApp Web multi-device API. All your messages are stored locally in a SQLite database and only sent to an LLM (such as Claude) when the agent accesses them through tools (which you control).
 
 Here's an example of what you can do when it's connected to Claude.
 
 ![WhatsApp MCP](./example-use.png)
 
-> To get updates on this and other projects I work on [enter your email here](https://docs.google.com/forms/d/1rTF9wMBTN0vPfzWuQa2BjfGKdKIpTbyeKxhPMcEzgyI/preview)
-
 > *Caution:* as with many MCP servers, the WhatsApp MCP is subject to [the lethal trifecta](https://simonwillison.net/2025/Jun/16/the-lethal-trifecta/). This means that project injection could lead to private data exfiltration.
 
 ## About this fork
 
-This is a maintained fork of [lharries/whatsapp-mcp](https://github.com/lharries/whatsapp-mcp), which has had no commits since July 2025. Its pinned whatsmeow version is now refused by WhatsApp with "Client outdated (405)". The fork is the bridge behind an always-on personal WhatsApp agent running on a spare MacBook, and every change here came out of running it daily. The full list is in [CHANGELOG.md](./CHANGELOG.md). The main ones:
+The upstream project has had no commits since July 2025, and WhatsApp now refuses its pinned library version with "Client outdated (405)". The fork is the bridge behind an always-on personal WhatsApp agent running on a spare MacBook, and every change here came out of running it daily. The full list is in [CHANGELOG.md](./CHANGELOG.md). The main ones:
 
-- **Works with current WhatsApp.** whatsmeow is updated (fixes the 405), documents arrive with their real file name instead of "Untitled", and media downloads keep WhatsApp's signed URL.
+- **Works with current WhatsApp.** the WhatsApp library is updated (fixes the 405), documents arrive with their real file name instead of "Untitled", and media downloads keep WhatsApp's signed URL.
 - **Locked-down API.** The bridge used to accept unauthenticated requests on every network interface, so anyone on the same Wi-Fi could send messages from your account. It now listens on 127.0.0.1 only, requires a bearer token it generates on first run, and refuses requests from web browsers. The bundled MCP server picks the token up automatically.
 - **Stores more of each message.** Event cards, polls, edits and media captions used to be dropped silently. Replies now record which message they quote.
 - **New endpoints** for reactions, on-demand history backfill and group management.
@@ -199,7 +199,7 @@ By default, just the metadata of the media is stored in the local database. The 
 
 The MCP server keeps answering from the local database even when the bridge is disconnected, so a dead bridge looks like a quiet WhatsApp. If the newest message across all chats is hours old, check the bridge log.
 
-- **`Client outdated (405)`**: WhatsApp no longer accepts the bundled whatsmeow version. Update it and rebuild. Your session is kept, so no new QR scan is needed:
+- **`Client outdated (405)`**: WhatsApp no longer accepts the bundled WhatsApp library version. Update it and rebuild. Your session is kept, so no new QR scan is needed:
 
   ```bash
   cd whatsapp-bridge
@@ -228,8 +228,8 @@ Issues and pull requests are welcome. Open an issue for a bug or an idea, or sen
 - Keep the API locked down: new endpoints go behind the existing token check, and nothing should listen beyond 127.0.0.1.
 - Never commit anything from `store/`. It holds your WhatsApp session, messages and API token.
 
-## License
+## License and credits
 
-The source code in this repository is released under the MIT License (see [LICENSE](./LICENSE)). That covers the original code by Luke Harries and this fork's changes.
+Forked from [lharries/whatsapp-mcp](https://github.com/lharries/whatsapp-mcp) by Luke Harries, and built on [whatsmeow](https://github.com/tulir/whatsmeow).
 
-A compiled `whatsapp-bridge` binary also contains third-party Go modules, including [whatsmeow](https://github.com/tulir/whatsmeow) (MPL-2.0) and [go.mau.fi/libsignal](https://github.com/tulir/libsignal-protocol-go) (GPL-3.0). Because of libsignal, the binaries on the Releases page are distributed under the GNU GPL v3.0 ([LICENSES/GPL-3.0.txt](./LICENSES/GPL-3.0.txt)). Each release includes a `*-source-with-deps.tar.gz` archive with the exact source of every dependency, and [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) reproduces each dependency's license. Regenerate the notices after changing `go.mod` with `scripts/third-party-notices.sh`.
+The source is MIT licensed ([LICENSE](./LICENSE)). The prebuilt binaries are distributed under GPL-3.0 ([LICENSES/GPL-3.0.txt](./LICENSES/GPL-3.0.txt)) because one bundled library, libsignal, is GPL-3.0. Each release includes a `*-source-with-deps.tar.gz` archive with the full source, and [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) lists every dependency's license.
