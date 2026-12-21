@@ -140,6 +140,7 @@ This application consists of two main components:
 - All message history is stored in a SQLite database in the `store/` folder inside the directory the bridge runs from (`whatsapp-bridge/store/` if you follow the steps above)
 - `store/` also holds the WhatsApp session (`whatsapp.db`) and the API token (`api-token`). The folder is created with mode 0700 and the files with 0600
 - If you run the bridge from another folder (for example as a launchd or systemd service), set `WHATSAPP_STORE_DIR` for the MCP server to that folder's `store` path. `WHATSAPP_DB_PATH` overrides just the database file and `WHATSAPP_API_URL` the bridge address (default `http://127.0.0.1:8080/api`)
+- If something else already uses port 8080, start the bridge with `WHATSAPP_BRIDGE_PORT=8765` and set `WHATSAPP_API_URL=http://127.0.0.1:8765/api` for the MCP server
 - The database maintains tables for chats and messages
 - Messages are indexed for efficient searching and retrieval
 

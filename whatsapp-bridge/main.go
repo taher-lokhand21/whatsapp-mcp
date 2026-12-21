@@ -954,6 +954,12 @@ func main() {
 	logger := waLog.Stdout("Client", "WARN", true)
 	logger.Infof("Starting WhatsApp client...")
 
+	port, err := bridgePort(os.Getenv("WHATSAPP_BRIDGE_PORT"))
+	if err != nil {
+		logger.Errorf("%v", err)
+		os.Exit(2)
+	}
+
 	// Create database connection for storing session data
 	dbLog := waLog.Stdout("Database", "WARN", true)
 
@@ -1083,7 +1089,7 @@ func main() {
 	fmt.Println("\n✓ Connected to WhatsApp! Type 'help' for commands.")
 
 	// Start REST API server
-	startRESTServer(client, messageStore, 8080)
+	startRESTServer(client, messageStore, port)
 
 	// Create a channel to keep the main goroutine alive
 	exitChan := make(chan os.Signal, 1)

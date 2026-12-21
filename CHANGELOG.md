@@ -2,6 +2,10 @@
 
 Changes relative to the upstream project at commit `7d6a06d` (July 2025).
 
+## v0.1.1 (2026-12-20)
+
+- `WHATSAPP_BRIDGE_PORT` sets the API port (default 8080). An invalid value stops the bridge with an error.
+
 ## v0.1.0 (2026-12-20)
 
 ### Security
