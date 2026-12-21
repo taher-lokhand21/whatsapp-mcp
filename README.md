@@ -219,6 +219,15 @@ The MCP server keeps answering from the local database even when the bridge is d
 
 For additional Claude Desktop integration troubleshooting, see the [MCP documentation](https://modelcontextprotocol.io/quickstart/server#claude-for-desktop-integration-issues). The documentation includes helpful tips for checking logs and resolving common issues.
 
+## Contributing
+
+Issues and pull requests are welcome. Open an issue for a bug or an idea, or send a PR.
+
+- Run `go vet ./...` and `go test ./...` in `whatsapp-bridge/` before opening a PR. CI runs both on Linux, macOS and Windows.
+- If you change `go.mod`, run `scripts/third-party-notices.sh` and commit the updated `THIRD_PARTY_NOTICES.md`.
+- Keep the API locked down: new endpoints go behind the existing token check, and nothing should listen beyond 127.0.0.1.
+- Never commit anything from `store/`. It holds your WhatsApp session, messages and API token.
+
 ## License
 
 The source code in this repository is released under the MIT License (see [LICENSE](./LICENSE)). That covers the original code by Luke Harries and this fork's changes.
