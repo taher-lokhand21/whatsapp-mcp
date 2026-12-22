@@ -126,15 +126,13 @@ func (store *MessageStore) StoreChat(jid, name string, lastMessageTime time.Time
 	return err
 }
 
-// StoreReplyContext records which message a live message quoted, which of the sender's
-// devices sent it (0 = the primary phone) and whether it was forwarded, meaning somebody
-// else wrote it. The WhatsApp agent routes on these.
-func (store *MessageStore) StoreReplyContext(id, chatJID, quotedID, quotedText string, senderDevice uint16, forwarded bool) error {
-	_, err := store.db.Exec(
-		"UPDATE messages SET quoted_id = ?, quoted_text = ?, sender_device = ?, forwarded = ? WHERE id = ? AND chat_jid = ?",
-		quotedID, quotedText, senderDevice, forwarded, id, chatJID,
-	)
-	return err
+// MessageContext is what the WhatsApp agent routes on besides the text: which message this
+// one quotes, which of the sender's devices sent it (0 = the primary phone, nil = not known,
+// as in history) and whether it was forwarded, meaning somebody else wrote it.
+type MessageContext struct {
+	QuotedID, QuotedText string
+	SenderDevice         *uint16
+	Forwarded            bool
 }
 
 // contextInfo finds the part of a message that says what it quotes and whether it was
@@ -181,17 +179,27 @@ func replyContext(m *waProto.Message) (string, string) {
 
 // Store a message in the database
 func (store *MessageStore) StoreMessage(id, chatJID, sender, content string, timestamp time.Time, isFromMe bool,
-	mediaType, filename, url string, mediaKey, fileSHA256, fileEncSHA256 []byte, fileLength uint64) error {
+	mediaType, filename, url string, mediaKey, fileSHA256, fileEncSHA256 []byte, fileLength uint64, about MessageContext) error {
 	// Only store if there's actual content or media
 	if content == "" && mediaType == "" {
 		return nil
 	}
 
+	// One statement, so nobody reads the text before the rest of it. A message that arrives again
+	// (history repeats live ones) keeps its place and whatever was known about it.
 	_, err := store.db.Exec(
-		`INSERT OR REPLACE INTO messages 
-		(id, chat_jid, sender, content, timestamp, is_from_me, media_type, filename, url, media_key, file_sha256, file_enc_sha256, file_length) 
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO messages
+		(id, chat_jid, sender, content, timestamp, is_from_me, media_type, filename, url, media_key, file_sha256, file_enc_sha256, file_length,
+		 quoted_id, quoted_text, sender_device, forwarded)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (id, chat_jid) DO UPDATE SET
+		 sender = excluded.sender, content = excluded.content, timestamp = excluded.timestamp, is_from_me = excluded.is_from_me,
+		 media_type = excluded.media_type, filename = excluded.filename, url = excluded.url, media_key = excluded.media_key,
+		 file_sha256 = excluded.file_sha256, file_enc_sha256 = excluded.file_enc_sha256, file_length = excluded.file_length,
+		 quoted_id = COALESCE(NULLIF(excluded.quoted_id, ''), quoted_id), quoted_text = COALESCE(NULLIF(excluded.quoted_text, ''), quoted_text),
+		 sender_device = COALESCE(excluded.sender_device, sender_device), forwarded = MAX(COALESCE(forwarded, 0), excluded.forwarded)`,
 		id, chatJID, sender, content, timestamp, isFromMe, mediaType, filename, url, mediaKey, fileSHA256, fileEncSHA256, fileLength,
+		about.QuotedID, about.QuotedText, about.SenderDevice, about.Forwarded,
 	)
 	return err
 }
@@ -586,6 +594,9 @@ func handleMessage(client *whatsmeow.Client, messageStore *MessageStore, msg *ev
 	}
 
 	// Store message in database
+	quotedID, quotedText := replyContext(msg.Message)
+	device := msg.Info.Sender.Device
+	about := MessageContext{QuotedID: quotedID, QuotedText: quotedText, SenderDevice: &device, Forwarded: isForwarded(msg.Message)}
 	err = messageStore.StoreMessage(
 		msg.Info.ID,
 		chatJID,
@@ -600,15 +611,11 @@ func handleMessage(client *whatsmeow.Client, messageStore *MessageStore, msg *ev
 		fileSHA256,
 		fileEncSHA256,
 		fileLength,
+		about,
 	)
 
 	if err != nil {
 		logger.Warnf("Failed to store message: %v", err)
-	} else {
-		quotedID, quotedText := replyContext(msg.Message)
-		if cerr := messageStore.StoreReplyContext(msg.Info.ID, chatJID, quotedID, quotedText, msg.Info.Sender.Device, isForwarded(msg.Message)); cerr != nil {
-			logger.Warnf("Failed to store reply context: %v", cerr)
-		}
 	}
 }
 
@@ -1339,6 +1346,7 @@ func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, his
 					continue
 				}
 
+				quotedID, quotedText := replyContext(msg.Message.Message)
 				err = messageStore.StoreMessage(
 					msgID,
 					chatJID,
@@ -1353,6 +1361,7 @@ func handleHistorySync(client *whatsmeow.Client, messageStore *MessageStore, his
 					fileSHA256,
 					fileEncSHA256,
 					fileLength,
+					MessageContext{QuotedID: quotedID, QuotedText: quotedText, Forwarded: isForwarded(msg.Message.Message)},
 				)
 				if err != nil {
 					logger.Warnf("Failed to store history message: %v", err)

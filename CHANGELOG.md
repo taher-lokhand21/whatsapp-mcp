@@ -12,6 +12,7 @@ Changes relative to the upstream project at commit `7d6a06d` (July 2025).
 
 ### Messages
 - New `messages` column `forwarded`: 1 when somebody else wrote the message and it was passed on.
+- A message that history sync brings a second time keeps its row, its quoted message and its sender device. It used to be replaced without them.
 - Quoted messages are found in every kind of message. Locations, contacts, stickers and polls used to be missed.
 
 ### API

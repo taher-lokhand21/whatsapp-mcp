@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	waProto "go.mau.fi/whatsmeow/binary/proto"
 	"google.golang.org/protobuf/proto"
@@ -108,5 +109,38 @@ func TestForwarded(t *testing.T) {
 	}
 	if id, text := replyContext(quoting); id != "Q1" || text != "lunch?" {
 		t.Errorf("reply context: %q %q", id, text)
+	}
+}
+
+func TestHistoryDoesNotForgetWhatWasKnown(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir("store", 0700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewMessageStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Now()
+	if err := store.StoreChat("me@lid", "Me", now); err != nil {
+		t.Fatal(err)
+	}
+	save := func(id, text string, about MessageContext) {
+		if err := store.StoreMessage(id, "me@lid", "me", text, now, true, "", "", "", nil, nil, nil, 0, about); err != nil {
+			t.Fatal(err)
+		}
+	}
+	phone := uint16(0)
+	save("A", "pay this", MessageContext{QuotedID: "Q1", QuotedText: "lunch?", SenderDevice: &phone, Forwarded: true})
+	save("B", "typed", MessageContext{SenderDevice: &phone})
+	save("A", "pay this", MessageContext{}) // the same message again, from history
+	save("C", "passed on, from history", MessageContext{Forwarded: true})
+	for id, want := range map[string]string{"A": "1|1|Q1|0", "B": "2|0||0", "C": "3|1||-1"} {
+		var got string
+		row := store.db.QueryRow("SELECT rowid || '|' || forwarded || '|' || quoted_id || '|' || COALESCE(sender_device, -1) FROM messages WHERE id = ?", id)
+		if err := row.Scan(&got); err != nil || got != want {
+			t.Errorf("%s: got %q (%v), want %q", id, got, err, want)
+		}
 	}
 }
