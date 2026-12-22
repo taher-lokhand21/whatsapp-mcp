@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -99,7 +101,7 @@ func NewMessageStore() (*MessageStore, error) {
 		return nil, fmt.Errorf("failed to create tables: %v", err)
 	}
 	// Columns the WhatsApp agent routes on; ignore "duplicate column" on existing stores.
-	for _, col := range []string{"quoted_id TEXT", "quoted_text TEXT", "sender_device INTEGER"} {
+	for _, col := range []string{"quoted_id TEXT", "quoted_text TEXT", "sender_device INTEGER", "forwarded INTEGER"} {
 		_, _ = db.Exec("ALTER TABLE messages ADD COLUMN " + col)
 	}
 	if err := os.Chmod("store/messages.db", 0600); err != nil {
@@ -124,34 +126,49 @@ func (store *MessageStore) StoreChat(jid, name string, lastMessageTime time.Time
 	return err
 }
 
-// StoreReplyContext records which message a live message quoted and which of the
-// sender's devices sent it (0 = the primary phone). The WhatsApp agent routes on these.
-func (store *MessageStore) StoreReplyContext(id, chatJID, quotedID, quotedText string, senderDevice uint16) error {
+// StoreReplyContext records which message a live message quoted, which of the sender's
+// devices sent it (0 = the primary phone) and whether it was forwarded, meaning somebody
+// else wrote it. The WhatsApp agent routes on these.
+func (store *MessageStore) StoreReplyContext(id, chatJID, quotedID, quotedText string, senderDevice uint16, forwarded bool) error {
 	_, err := store.db.Exec(
-		"UPDATE messages SET quoted_id = ?, quoted_text = ?, sender_device = ? WHERE id = ? AND chat_jid = ?",
-		quotedID, quotedText, senderDevice, id, chatJID,
+		"UPDATE messages SET quoted_id = ?, quoted_text = ?, sender_device = ?, forwarded = ? WHERE id = ? AND chat_jid = ?",
+		quotedID, quotedText, senderDevice, forwarded, id, chatJID,
 	)
 	return err
 }
 
+// contextInfo finds the part of a message that says what it quotes and whether it was
+// forwarded. Any kind of message can carry one, sometimes inside another (a document with
+// a caption, a disappearing message), so it looks through all of them.
+func contextInfo(m *waProto.Message) *waProto.ContextInfo {
+	var found *waProto.ContextInfo
+	if m == nil {
+		return nil
+	}
+	m.ProtoReflect().Range(func(_ protoreflect.FieldDescriptor, v protoreflect.Value) bool {
+		inner, ok := v.Interface().(protoreflect.Message)
+		if !ok {
+			return true
+		}
+		switch part := inner.Interface().(type) {
+		case interface{ GetContextInfo() *waProto.ContextInfo }:
+			found = part.GetContextInfo()
+		case interface{ GetMessage() *waProto.Message }:
+			found = contextInfo(part.GetMessage())
+		}
+		return found == nil
+	})
+	return found
+}
+
+func isForwarded(m *waProto.Message) bool {
+	ci := contextInfo(m)
+	return ci.GetIsForwarded() || ci.GetForwardingScore() > 0
+}
+
 // replyContext returns the quoted message id and up to 200 characters of its text.
 func replyContext(m *waProto.Message) (string, string) {
-	if m == nil {
-		return "", ""
-	}
-	var ci *waProto.ContextInfo
-	switch {
-	case m.GetExtendedTextMessage() != nil:
-		ci = m.GetExtendedTextMessage().GetContextInfo()
-	case m.GetImageMessage() != nil:
-		ci = m.GetImageMessage().GetContextInfo()
-	case m.GetVideoMessage() != nil:
-		ci = m.GetVideoMessage().GetContextInfo()
-	case m.GetDocumentMessage() != nil:
-		ci = m.GetDocumentMessage().GetContextInfo()
-	case m.GetAudioMessage() != nil:
-		ci = m.GetAudioMessage().GetContextInfo()
-	}
+	ci := contextInfo(m)
 	if ci == nil || ci.GetStanzaID() == "" {
 		return "", ""
 	}
@@ -589,7 +606,7 @@ func handleMessage(client *whatsmeow.Client, messageStore *MessageStore, msg *ev
 		logger.Warnf("Failed to store message: %v", err)
 	} else {
 		quotedID, quotedText := replyContext(msg.Message)
-		if cerr := messageStore.StoreReplyContext(msg.Info.ID, chatJID, quotedID, quotedText, msg.Info.Sender.Device); cerr != nil {
+		if cerr := messageStore.StoreReplyContext(msg.Info.ID, chatJID, quotedID, quotedText, msg.Info.Sender.Device, isForwarded(msg.Message)); cerr != nil {
 			logger.Warnf("Failed to store reply context: %v", cerr)
 		}
 	}
@@ -792,7 +809,7 @@ func extractDirectPathFromURL(rawURL string) string {
 }
 
 // Start a REST API server to expose the WhatsApp client functionality
-func startRESTServer(client *whatsmeow.Client, messageStore *MessageStore, port int) {
+func startRESTServer(client *whatsmeow.Client, messageStore *MessageStore, api *apiServer) {
 	// Handler for sending messages
 	http.HandleFunc("/api/send", func(w http.ResponseWriter, r *http.Request) {
 		// Only allow POST requests
@@ -896,23 +913,41 @@ func startRESTServer(client *whatsmeow.Client, messageStore *MessageStore, port 
 	// On-demand history backfill for one chat (asks the phone for older messages)
 	registerBackfillRoute(client, messageStore)
 
-	// Start the server
-	// Loopback only, token required, browser requests refused (see guard).
-	serverAddr := fmt.Sprintf("127.0.0.1:%d", port)
-	fmt.Printf("Starting REST API server on %s...\n", serverAddr)
+	api.ready.Store(true)
+}
 
-	apiToken, err := loadAPIToken()
+// apiServer holds the port from the moment the bridge starts and answers 503 until WhatsApp is connected.
+type apiServer struct {
+	ready atomic.Bool
+}
+
+// openAPI takes the port first and only then writes a new token. If another program is already
+// listening there, the bridge stops: clients would hand that program the token and their messages.
+// A token someone caught while the bridge was down is worthless once it's back.
+func openAPI(port int) (*apiServer, error) {
+	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port)) // loopback only
 	if err != nil {
-		fmt.Printf("REST API token error, API not started: %v\n", err)
-		return
+		return nil, err
 	}
-
-	// Run server in a goroutine so it doesn't block
-	go func() {
-		if err := http.ListenAndServe(serverAddr, guard(apiToken, http.DefaultServeMux)); err != nil {
-			fmt.Printf("REST API server error: %v\n", err)
+	token, err := newAPIToken()
+	if err != nil {
+		listener.Close()
+		return nil, err
+	}
+	api := &apiServer{}
+	routes := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !api.ready.Load() {
+			http.Error(w, "still connecting to WhatsApp", http.StatusServiceUnavailable)
+			return
 		}
+		http.DefaultServeMux.ServeHTTP(w, r)
+	})
+	fmt.Printf("REST API on %s\n", listener.Addr())
+	go func() {
+		fmt.Printf("REST API stopped: %v\n", http.Serve(listener, guard(token, routes)))
+		os.Exit(3)
 	}()
+	return api, nil
 }
 
 // guard rejects browser requests (any Origin or Sec-Fetch-Site header) and anything
@@ -933,20 +968,20 @@ func guard(token string, next http.Handler) http.Handler {
 	})
 }
 
-// loadAPIToken reads store/api-token, creating a random one (mode 0600) on first run.
-func loadAPIToken() (string, error) {
-	path := filepath.Join("store", "api-token")
-	if b, err := os.ReadFile(path); err == nil {
-		if tok := strings.TrimSpace(string(b)); len(tok) >= 32 {
-			return tok, nil
-		}
-	}
+// newAPIToken writes a random token to store/api-token (mode 0600), replacing the last one in one step.
+func newAPIToken() (string, error) {
 	buf := make([]byte, 32)
 	if _, err := cryptorand.Read(buf); err != nil {
 		return "", err
 	}
 	tok := hex.EncodeToString(buf)
-	return tok, os.WriteFile(path, []byte(tok+"\n"), 0600)
+	path := filepath.Join("store", "api-token")
+	fresh := path + ".new"
+	_ = os.Remove(fresh)
+	if err := os.WriteFile(fresh, []byte(tok+"\n"), 0600); err != nil {
+		return "", err
+	}
+	return tok, os.Rename(fresh, path)
 }
 
 func main() {
@@ -971,6 +1006,12 @@ func main() {
 	if err := os.Chmod("store", 0700); err != nil {
 		logger.Errorf("Failed to secure store directory: %v", err)
 		return
+	}
+
+	api, err := openAPI(port)
+	if err != nil {
+		logger.Errorf("REST API not started, stopping: %v", err)
+		os.Exit(3)
 	}
 
 	container, err := sqlstore.New(context.Background(), "sqlite3", "file:store/whatsapp.db?_foreign_keys=on", dbLog)
@@ -1089,7 +1130,7 @@ func main() {
 	fmt.Println("\n✓ Connected to WhatsApp! Type 'help' for commands.")
 
 	// Start REST API server
-	startRESTServer(client, messageStore, port)
+	startRESTServer(client, messageStore, api)
 
 	// Create a channel to keep the main goroutine alive
 	exitChan := make(chan os.Signal, 1)

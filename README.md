@@ -19,7 +19,7 @@ Here's an example of what you can do when it's connected to Claude.
 The upstream project has had no commits since July 2025, and WhatsApp now refuses its pinned library version with "Client outdated (405)". The fork is the bridge behind an always-on personal WhatsApp agent running on a spare MacBook, and every change here came out of running it daily. The full list is in [CHANGELOG.md](./CHANGELOG.md). The main ones:
 
 - **Works with current WhatsApp.** the WhatsApp library is updated (fixes the 405), documents arrive with their real file name instead of "Untitled", and media downloads keep WhatsApp's signed URL.
-- **Locked-down API.** The bridge used to accept unauthenticated requests on every network interface, so anyone on the same Wi-Fi could send messages from your account. It now listens on 127.0.0.1 only, requires a bearer token it generates on first run, and refuses requests from web browsers. The bundled MCP server picks the token up automatically.
+- **Locked-down API.** The bridge used to accept unauthenticated requests on every network interface, so anyone on the same Wi-Fi could send messages from your account. It now listens on 127.0.0.1 only, requires a bearer token it makes new at every start, and refuses requests from web browsers. The bundled MCP server picks the token up automatically.
 - **Stores more of each message.** Event cards, polls, edits and media captions used to be dropped silently. Replies now record which message they quote.
 - **New endpoints** for reactions, on-demand history backfill and group management.
 - **Headless pairing.** The QR code is also written to `store/qr.png`, so a machine with no screen can be paired by sending yourself the picture.
@@ -27,7 +27,7 @@ The upstream project has had no commits since July 2025, and WhatsApp now refuse
 
 > **Account risk:** WhatsApp's terms don't allow unofficial clients, and this bridge is one. Meta can ban a number for using it, and nothing in this code prevents that. Decide which number you link with that in mind.
 
-> **Breaking change for other clients:** anything that calls the bridge's REST API directly must now send `Authorization: Bearer <token>`, where the token is the contents of `store/api-token`.
+> **Breaking change for other clients:** anything that calls the bridge's REST API directly must now send `Authorization: Bearer <token>`, where the token is the contents of `store/api-token`. Read the file for each request, because the token changes every time the bridge starts.
 
 ## Installation
 

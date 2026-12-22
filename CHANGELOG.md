@@ -2,6 +2,21 @@
 
 Changes relative to the upstream project at commit `7d6a06d` (July 2025).
 
+## v0.1.2 (2026-12-22)
+
+### Security
+- The bridge takes its port before anything else and stops if another program has it. It used to carry on without its API, and clients then gave that program the token and their messages.
+- `store/api-token` is replaced at every start, so a token caught earlier stops working. **If your own client keeps the token in memory, read the file again for each request.** The bundled MCP server already does.
+- Go 1.26.12, `golang.org/x/net` 0.65.0 and newer Python packages, which close known holes. `govulncheck` and `pip-audit` find none now. The MCP library stays on version 1, because version 2 renamed what this server uses.
+- In the release workflow, only the upload step can write to the repository.
+
+### Messages
+- New `messages` column `forwarded`: 1 when somebody else wrote the message and it was passed on.
+- Quoted messages are found in every kind of message. Locations, contacts, stickers and polls used to be missed.
+
+### API
+- Until WhatsApp is connected, a request with the right token gets `503`. Before, nothing was listening yet.
+
 ## v0.1.1 (2026-12-20)
 
 - `WHATSAPP_BRIDGE_PORT` sets the API port (default 8080). An invalid value stops the bridge with an error.
